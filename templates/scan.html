@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Attendance - {{ class_name }}</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #f4f6f8; margin: 0; padding: 20px; }
+  .card { max-width: 380px; margin: 40px auto; background: #fff; border-radius: 12px;
+          padding: 24px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+  h2 { text-align: center; color: #2c3e50; margin-bottom: 4px; }
+  .subtitle { text-align: center; color: #7f8c8d; margin-bottom: 20px; font-size: 14px; }
+  label { display: block; margin-top: 14px; font-weight: bold; color: #34495e; font-size: 14px; }
+  input, select { width: 100%; padding: 10px; margin-top: 6px; border: 1px solid #ccc;
+          border-radius: 6px; box-sizing: border-box; font-size: 15px; }
+  button { width: 100%; margin-top: 20px; padding: 12px; background: #2980b9; color: #fff;
+           border: none; border-radius: 6px; font-size: 16px; cursor: pointer; }
+  button:disabled { background: #95a5a6; }
+  #status { margin-top: 16px; text-align: center; font-weight: bold; }
+  .success { color: #27ae60; }
+  .error { color: #c0392b; }
+  .gps-status { text-align: center; font-size: 13px; color: #7f8c8d; margin-top: 10px; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h2>Attendance</h2>
+    <div class="subtitle">{{ class_name }} &middot; <span id="today"></span></div>
+
+    <form id="attendForm">
+      <label for="roll">Roll Number</label>
+      <input type="text" id="roll" required autocomplete="off">
+
+      <label for="name">Name</label>
+      <input type="text" id="name" required autocomplete="off">
+
+      <label for="dept">Department</label>
+      <select id="dept" required>
+        <option value="" disabled selected>Select department</option>
+        {% for dept in departments %}
+        <option value="{{ dept }}">{{ dept }}</option>
+        {% endfor %}
+      </select>
+
+      <button type="submit" id="submitBtn">Mark Attendance</button>
+    </form>
+
+    <div class="gps-status" id="gpsStatus">Fetching your location...</div>
+    <div id="status"></div>
+  </div>
+
+<script>
+  document.getElementById('today').innerText = new Date().toDateString();
+
+  const classQ = new URLSearchParams(window.location.search).get('class');
+  let currentPosition = null;
+  const submitBtn = document.getElementById('submitBtn');
+  const gpsStatus = document.getElementById('gpsStatus');
+
+  submitBtn.disabled = true;
+
+  function fetchLocation() {
+    if (!navigator.geolocation) {
+      gpsStatus.innerText = "GPS not supported on this device/browser.";
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      function (pos) {
+        currentPosition = pos.coords;
+        gpsStatus.innerText = "Location detected. Ready to submit.";
+        submitBtn.disabled = false;
+      },
+      function () {
+        gpsStatus.innerText = "Please enable GPS/location permission and reload this page.";
+        submitBtn.disabled = true;
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  }
+  fetchLocation();
+
+  document.getElementById('attendForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (!currentPosition) {
+      gpsStatus.innerText = "Location not ready yet. Please wait.";
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.innerText = "Submitting...";
+
+    fetch('/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roll: document.getElementById('roll').value,
+        name: document.getElementById('name').value,
+        dept: document.getElementById('dept').value,
+        class: classQ,
+        lat: currentPosition.latitude,
+        lng: currentPosition.longitude
+      })
+    })
+      .then(r => r.json())
+      .then(data => {
+        const statusEl = document.getElementById('status');
+        statusEl.innerText = data.message;
+        statusEl.className = data.status === 'success' ? 'success' : 'error';
+        if (data.status === 'success') {
+          submitBtn.innerText = "Submitted";
+        } else {
+          submitBtn.disabled = false;
+          submitBtn.innerText = "Mark Attendance";
+        }
+      })
+      .catch(() => {
+        document.getElementById('status').innerText = "Network error. Try again.";
+        document.getElementById('status').className = 'error';
+        submitBtn.disabled = false;
+        submitBtn.innerText = "Mark Attendance";
+      });
+  });
+</script>
+</body>
+</html>

@@ -6,7 +6,7 @@ Simple QR-based Attendance System
 - No database - Excel file is the storage
 """
 
-from flask import Flask, request, jsonify, render_template
+from flask import Flask, request, jsonify, render_template, send_file, abort
 from openpyxl import Workbook, load_workbook
 from math import radians, sin, cos, sqrt, atan2
 from datetime import datetime, date
@@ -21,8 +21,10 @@ app = Flask(__name__)
 # Chennai Institute of Technology, Kundrathur, Chennai (Puduppair)
 # Center: Google Maps pin for CIT campus
 # Radius: ~209m to farthest campus edge (TCS iON / southwest) + ~40m GPS buffer
-CIT_LAT = 12.972616
-CIT_LNG = 80.045238
+#CIT_LAT = 12.972616
+#CIT_LNG = 80.045238
+CIT_LAT = 13.004161
+CIT_LNG = 80.093653
 GEOFENCE_RADIUS_METERS = 300
 
 # Classrooms - reuse the same campus geofence for all classes for now.
@@ -149,6 +151,42 @@ def roll_already_marked(ws, roll_no):
     return False
 
 
+def parse_session_date(date_str=None):
+    if not date_str:
+        return date.today()
+    try:
+        return datetime.strptime(date_str, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def count_attendance(class_name, session_date):
+    path = get_sheet_path(class_name, session_date.isoformat())
+    if not os.path.exists(path):
+        return 0
+    wb = load_workbook(path, read_only=True)
+    ws = wb.active
+    count = max(ws.max_row - 1, 0)
+    wb.close()
+    return count
+
+
+def get_faculty_summary(session_date):
+    session_key = session_date.isoformat()
+    summary = []
+    for class_name in CLASSES:
+        filename = f"{class_name}_{session_key}.xlsx"
+        path = get_sheet_path(class_name, session_key)
+        has_file = os.path.exists(path)
+        summary.append({
+            "class_name": class_name,
+            "count": count_attendance(class_name, session_date) if has_file else 0,
+            "filename": filename,
+            "has_file": has_file,
+        })
+    return summary
+
+
 # ------------------------------------------------------------------
 # ROUTES
 # ------------------------------------------------------------------
@@ -232,9 +270,51 @@ def submit():
     })
 
 
+@app.route('/faculty')
+def faculty_dashboard():
+    """Faculty view: attendance counts and Excel downloads for all classes."""
+    session_date = parse_session_date(request.args.get('date'))
+    if session_date is None:
+        return "Invalid date. Use YYYY-MM-DD.", 400
+
+    summary = get_faculty_summary(session_date)
+    total_count = sum(item["count"] for item in summary)
+    return render_template(
+        'faculty.html',
+        summary=summary,
+        session_date=session_date.isoformat(),
+        total_count=total_count,
+    )
+
+
+@app.route('/faculty/download/<class_name>')
+def faculty_download(class_name):
+    """Download attendance Excel for a class on a given date."""
+    if class_name not in CLASSES:
+        abort(404)
+
+    session_date = parse_session_date(request.args.get('date'))
+    if session_date is None:
+        return "Invalid date. Use YYYY-MM-DD.", 400
+
+    path = get_sheet_path(class_name, session_date.isoformat())
+    if not os.path.exists(path):
+        abort(404)
+
+    return send_file(
+        path,
+        as_attachment=True,
+        download_name=f"{class_name}_{session_date.isoformat()}.xlsx",
+    )
+
+
 @app.route('/')
 def index():
-    return "QR Attendance Server is running. Faculty: generate QR codes with qr_generator.py"
+    return (
+        "QR Attendance Server is running.<br>"
+        "Faculty dashboard: <a href='/faculty'>/faculty</a><br>"
+        "Generate QR codes with qr_generator.py"
+    )
 
 
 if __name__ == '__main__':

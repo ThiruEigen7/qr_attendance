@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Faculty Dashboard</title>
+<style>
+  body { font-family: Arial, sans-serif; background: #f4f6f8; margin: 0; padding: 20px; color: #2c3e50; }
+  .container { max-width: 900px; margin: 0 auto; }
+  h1 { margin-bottom: 4px; }
+  .subtitle { color: #7f8c8d; margin-bottom: 24px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 24px; }
+  .toolbar label { font-weight: bold; font-size: 14px; }
+  .toolbar input, .toolbar button { padding: 10px 12px; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; }
+  .toolbar button { background: #2980b9; color: #fff; border: none; cursor: pointer; }
+  .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 24px; }
+  .summary-card { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
+  .summary-card h3 { margin: 0 0 8px; font-size: 18px; }
+  .count { font-size: 36px; font-weight: bold; color: #2980b9; margin: 8px 0; }
+  .meta { font-size: 13px; color: #7f8c8d; margin-bottom: 14px; }
+  .download-btn { display: inline-block; padding: 10px 14px; background: #27ae60; color: #fff; text-decoration: none; border-radius: 6px; font-size: 14px; }
+  .download-btn.disabled { background: #bdc3c7; pointer-events: none; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
+  th, td { padding: 14px 16px; text-align: left; border-bottom: 1px solid #ecf0f1; }
+  th { background: #34495e; color: #fff; font-size: 14px; }
+  tr:last-child td { border-bottom: none; }
+  .total-row td { font-weight: bold; background: #f8fafc; }
+  .empty { text-align: center; color: #7f8c8d; padding: 24px; }
+  .refresh-note { font-size: 13px; color: #7f8c8d; margin-top: 16px; }
+</style>
+</head>
+<body>
+  <div class="container">
+    <h1>Faculty Dashboard</h1>
+    <p class="subtitle">Attendance overview for all classes</p>
+
+    <div class="toolbar">
+      <label for="sessionDate">Date</label>
+      <input type="date" id="sessionDate" value="{{ session_date }}">
+      <button type="button" id="refreshBtn">Refresh</button>
+    </div>
+
+    <div class="summary-grid" id="summaryGrid">
+      {% for item in summary %}
+      <div class="summary-card">
+        <h3>{{ item.class_name }}</h3>
+        <div class="count">{{ item.count }}</div>
+        <div class="meta">Present today</div>
+        {% if item.has_file %}
+        <a class="download-btn" href="{{ url_for('faculty_download', class_name=item.class_name, date=session_date) }}">Download Excel</a>
+        {% else %}
+        <span class="download-btn disabled">No sheet yet</span>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Class</th>
+          <th>Attendance Count</th>
+          <th>Excel Sheet</th>
+          <th>Download</th>
+        </tr>
+      </thead>
+      <tbody id="summaryTable">
+        {% for item in summary %}
+        <tr>
+          <td>{{ item.class_name }}</td>
+          <td>{{ item.count }}</td>
+          <td>{{ item.filename if item.has_file else '—' }}</td>
+          <td>
+            {% if item.has_file %}
+            <a class="download-btn" href="{{ url_for('faculty_download', class_name=item.class_name, date=session_date) }}">Download</a>
+            {% else %}
+            <span class="meta">No entries</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+        <tr class="total-row">
+          <td>Total</td>
+          <td>{{ total_count }}</td>
+          <td colspan="2">{{ summary|length }} classes</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p class="refresh-note">Page auto-refreshes every 30 seconds.</p>
+  </div>
+
+<script>
+  const dateInput = document.getElementById('sessionDate');
+  const refreshBtn = document.getElementById('refreshBtn');
+
+  function loadDashboard() {
+    const selectedDate = dateInput.value;
+    window.location.href = `/faculty?date=${selectedDate}`;
+  }
+
+  refreshBtn.addEventListener('click', loadDashboard);
+  dateInput.addEventListener('change', loadDashboard);
+  setInterval(loadDashboard, 30000);
+</script>
+</body>
+</html>

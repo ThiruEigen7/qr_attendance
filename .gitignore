@@ -1,12 +1,16 @@
-./venv/
+venv/
+.venv/
 __pycache__/
 *.pyc
 *.pyo
-*.pyd
-*.pyw
-*.pyz
-*.pywz
-*.pyzw
-*.pyzwz
-*.pyzwzw
-*.pyzwzwz
+.DS_Store
+.env
+
+# Runtime data files (attendance sheets, generated QRs, daily sessions)
+attendance/*.xlsx
+qr_codes/*.png
+sessions/*.json
+
+!attendance/.gitkeep
+!qr_codes/.gitkeep
+!sessions/.gitkeep

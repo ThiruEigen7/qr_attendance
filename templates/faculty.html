@@ -18,21 +18,88 @@
   .summary-card h3 { margin: 0 0 8px; font-size: 18px; }
   .count { font-size: 36px; font-weight: bold; color: #2980b9; margin: 8px 0; }
   .meta { font-size: 13px; color: #7f8c8d; margin-bottom: 14px; }
-  .download-btn { display: inline-block; padding: 10px 14px; background: #27ae60; color: #fff; text-decoration: none; border-radius: 6px; font-size: 14px; }
+  .download-btn { display: inline-block; padding: 10px 14px; background: #27ae60; color: #fff; text-decoration: none; border-radius: 6px; font-size: 14px; border: none; cursor: pointer; }
   .download-btn.disabled { background: #bdc3c7; pointer-events: none; }
   table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
   th, td { padding: 14px 16px; text-align: left; border-bottom: 1px solid #ecf0f1; }
   th { background: #34495e; color: #fff; font-size: 14px; }
   tr:last-child td { border-bottom: none; }
   .total-row td { font-weight: bold; background: #f8fafc; }
-  .empty { text-align: center; color: #7f8c8d; padding: 24px; }
   .refresh-note { font-size: 13px; color: #7f8c8d; margin-top: 16px; }
+  .section-title { margin: 32px 0 16px; font-size: 22px; }
+  .qr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 32px; }
+  .qr-card { background: #fff; border-radius: 12px; padding: 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); text-align: center; }
+  .qr-card img { width: 180px; height: 180px; object-fit: contain; margin: 12px 0; }
+  .qr-placeholder { width: 180px; height: 180px; margin: 12px auto; display: flex; align-items: center; justify-content: center; background: #f8fafc; border: 2px dashed #bdc3c7; border-radius: 8px; color: #7f8c8d; font-size: 13px; padding: 12px; box-sizing: border-box; }
+  .qr-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  .qr-btn, .action-btn { display: inline-block; padding: 8px 12px; background: #8e44ad; color: #fff; text-decoration: none; border-radius: 6px; font-size: 13px; border: none; cursor: pointer; }
+  .qr-btn.secondary { background: #34495e; }
+  .action-btn.open { background: #27ae60; }
+  .action-btn.close { background: #c0392b; }
+  .status-badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: bold; margin-bottom: 10px; }
+  .status-open { background: #d5f5e3; color: #1e8449; }
+  .status-closed { background: #fadbd8; color: #922b21; }
+  .status-not_started { background: #ebf5fb; color: #1f618d; }
 </style>
 </head>
 <body>
   <div class="container">
     <h1>Faculty Dashboard</h1>
-    <p class="subtitle">Attendance overview for all classes</p>
+    <p class="subtitle">Open today's QR with one click, close attendance anytime</p>
+
+    <h2 class="section-title">QR Sessions</h2>
+    <p class="meta" style="margin-top:-8px;margin-bottom:16px;">
+      {% if is_today %}
+      Click <strong>Open Attendance</strong> to generate today's QR. Click <strong>Close</strong> when done.
+      {% else %}
+      QR session controls are available only for today. Switch to today's date to open or close attendance.
+      {% endif %}
+    </p>
+    <div class="qr-grid">
+      {% for item in qr_sessions %}
+      <div class="qr-card">
+        <h3>{{ item.class_name }}</h3>
+        <span class="status-badge status-{{ item.status }}">
+          {% if item.status == 'open' %}OPEN{% elif item.status == 'closed' %}CLOSED{% else %}NOT STARTED{% endif %}
+        </span>
+
+        {% if item.is_open %}
+        <img src="{{ url_for('faculty_qr', class_name=item.class_name) }}" alt="QR code for {{ item.class_name }}">
+        {% if item.opened_at %}
+        <div class="meta">Opened at {{ item.opened_at }}</div>
+        {% endif %}
+        {% else %}
+        <div class="qr-placeholder">
+          {% if item.status == 'closed' %}
+          Attendance closed{% if item.closed_at %} at {{ item.closed_at }}{% endif %}
+          {% else %}
+          Open attendance to generate today's QR
+          {% endif %}
+        </div>
+        {% endif %}
+
+        <div class="qr-actions">
+          {% if is_today %}
+            {% if item.is_open %}
+            <a class="qr-btn" href="{{ url_for('faculty_qr_display', class_name=item.class_name) }}">Display</a>
+            <a class="qr-btn secondary" href="{{ url_for('faculty_qr_download', class_name=item.class_name) }}">Download</a>
+            <form method="post" action="{{ url_for('faculty_session_close', class_name=item.class_name) }}" style="display:inline;">
+              <button type="submit" class="action-btn close">Close</button>
+            </form>
+            {% else %}
+            <form method="post" action="{{ url_for('faculty_session_open', class_name=item.class_name) }}" style="display:inline;">
+              <button type="submit" class="action-btn open">Open Attendance</button>
+            </form>
+            {% endif %}
+          {% else %}
+          <span class="meta">Viewing {{ session_date }}</span>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <h2 class="section-title">Attendance</h2>
 
     <div class="toolbar">
       <label for="sessionDate">Date</label>
@@ -45,7 +112,7 @@
       <div class="summary-card">
         <h3>{{ item.class_name }}</h3>
         <div class="count">{{ item.count }}</div>
-        <div class="meta">Present today</div>
+        <div class="meta">Present on {{ session_date }}</div>
         {% if item.has_file %}
         <a class="download-btn" href="{{ url_for('faculty_download', class_name=item.class_name, date=session_date) }}">Download Excel</a>
         {% else %}

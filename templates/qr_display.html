@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ class_name }} - Attendance QR</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    background: #1a252f;
+    color: #fff;
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 24px;
+    box-sizing: border-box;
+  }
+  .wrap { max-width: 700px; }
+  h1 { margin: 0 0 8px; font-size: 42px; }
+  .subtitle { color: #bdc3c7; margin-bottom: 28px; font-size: 18px; }
+  .status-open { color: #2ecc71; font-weight: bold; margin-bottom: 16px; }
+  .status-closed { color: #e74c3c; font-weight: bold; margin-bottom: 16px; font-size: 24px; }
+  .qr-box {
+    background: #fff;
+    display: inline-block;
+    padding: 24px;
+    border-radius: 16px;
+    margin-bottom: 24px;
+  }
+  .qr-box img { width: min(70vw, 420px); height: auto; display: block; }
+  .closed-box {
+    background: #2c3e50;
+    border: 2px solid #e74c3c;
+    border-radius: 16px;
+    padding: 48px 24px;
+    margin-bottom: 24px;
+  }
+  .url { font-size: 14px; color: #95a5a6; word-break: break-all; }
+  .actions { margin-top: 20px; }
+  .actions a, .actions button {
+    color: #fff;
+    text-decoration: none;
+    margin: 0 10px;
+    padding: 10px 16px;
+    border: 1px solid #7f8c8d;
+    border-radius: 6px;
+    font-size: 14px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .actions .close-btn { border-color: #e74c3c; color: #e74c3c; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>{{ class_name }}</h1>
+    {% if is_open %}
+    <p class="status-open">Attendance is OPEN</p>
+    <p class="subtitle">Scan to mark attendance</p>
+    <div class="qr-box">
+      <img src="{{ url_for('faculty_qr', class_name=class_name) }}?v={{ cache_bust }}" alt="QR code for {{ class_name }}">
+    </div>
+    <p class="url">{{ scan_url }}</p>
+      <div class="actions">
+        <a href="{{ url_for('faculty_dashboard') }}">Back to dashboard</a>
+        <a href="{{ url_for('faculty_qr_download', class_name=class_name) }}">Download PNG</a>
+        <form method="post" action="{{ url_for('faculty_session_close', class_name=class_name) }}" style="display:inline;">
+          <button type="submit" class="close-btn">Close Attendance</button>
+        </form>
+      </div>
+    {% else %}
+    <p class="status-closed">Attendance is CLOSED</p>
+    <div class="closed-box">
+      <p>Students cannot scan or submit attendance right now.</p>
+      {% if session and session.closed_at %}
+      <p>Closed at {{ session.closed_at }}</p>
+      {% endif %}
+    </div>
+    <div class="actions">
+      <a href="{{ url_for('faculty_dashboard') }}">Back to dashboard</a>
+      {% if is_today is not defined or is_today %}
+      <form method="post" action="{{ url_for('faculty_session_open', class_name=class_name) }}" style="display:inline;">
+        <button type="submit">Re-open Attendance</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+  {% if is_open %}
+  <script>setTimeout(() => location.reload(), 15000);</script>
+  {% endif %}
+</body>
+</html>

@@ -6,13 +6,24 @@ Simple QR-based Attendance System
 - No database - Excel file is the storage
 """
 
-from flask import Flask, request, jsonify, render_template, send_file, abort
+from flask import Flask, request, jsonify, render_template, send_file, abort, redirect, url_for
+from werkzeug.middleware.proxy_fix import ProxyFix
 from openpyxl import Workbook, load_workbook
 from math import radians, sin, cos, sqrt, atan2
 from datetime import datetime, date
+import json
 import os
+import qrcode
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
 app = Flask(__name__)
+# Support reverse proxy headers on Render (HTTPS, real client IP)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 
 # ------------------------------------------------------------------
 # CONFIG
@@ -21,15 +32,16 @@ app = Flask(__name__)
 # Chennai Institute of Technology, Kundrathur, Chennai (Puduppair)
 # Center: Google Maps pin for CIT campus
 # Radius: ~209m to farthest campus edge (TCS iON / southwest) + ~40m GPS buffer
-#CIT_LAT = 12.972616
-#CIT_LNG = 80.045238
-CIT_LAT = 13.004161
-CIT_LNG = 80.093653
-GEOFENCE_RADIUS_METERS = 300
+CIT_LAT = float(os.environ.get("CIT_LAT", "12.972616"))
+CIT_LNG = float(os.environ.get("CIT_LNG", "80.045238"))
+GEOFENCE_RADIUS_METERS = float(os.environ.get("GEOFENCE_RADIUS_METERS", "800"))
 
-# Classrooms - reuse the same campus geofence for all classes for now.
-# (If you want per-building precision later, give each class its own lat/lng.)
-CLASSES = ["Partha", "Kaveri", "Sh1","Sh2"]
+# Classrooms - can be overridden with comma-separated list via CLASSES env var
+raw_classes = os.environ.get("CLASSES")
+if raw_classes:
+    CLASSES = [c.strip() for c in raw_classes.split(",") if c.strip()]
+else:
+    CLASSES = ["Partha", "Kaveri", "Sh1", "Sh2", "F1", "F2", "F3"]
 
 DEPARTMENTS = [
     "CSE",
@@ -60,7 +72,11 @@ PLACE_ZONES = [
 ]
 
 ATTENDANCE_DIR = "attendance"
+QR_CODES_DIR = "qr_codes"
+SESSIONS_DIR = "sessions"
 os.makedirs(ATTENDANCE_DIR, exist_ok=True)
+os.makedirs(QR_CODES_DIR, exist_ok=True)
+os.makedirs(SESSIONS_DIR, exist_ok=True)
 
 
 # ------------------------------------------------------------------
@@ -187,6 +203,96 @@ def get_faculty_summary(session_date):
     return summary
 
 
+def get_qr_path(class_name, session_date):
+    return os.path.join(QR_CODES_DIR, f"{class_name}_{session_date.isoformat()}.png")
+
+
+def get_session_path(class_name, session_date):
+    return os.path.join(SESSIONS_DIR, f"{class_name}_{session_date.isoformat()}.json")
+
+
+def load_session(class_name, session_date):
+    path = get_session_path(class_name, session_date)
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def save_session(session_data):
+    session_date = parse_session_date(session_data["date"])
+    path = get_session_path(session_data["class_name"], session_date)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(session_data, handle, indent=2)
+
+
+def is_session_open(class_name, session_date=None):
+    if session_date is None:
+        session_date = date.today()
+    session = load_session(class_name, session_date)
+    return bool(session and session.get("status") == "open")
+
+
+def get_qr_sessions(session_date):
+    sessions = []
+    for class_name in CLASSES:
+        session = load_session(class_name, session_date)
+        if session:
+            status = session.get("status", "closed")
+        else:
+            status = "not_started"
+        qr_path = get_qr_path(class_name, session_date)
+        sessions.append({
+            "class_name": class_name,
+            "status": status,
+            "is_open": status == "open",
+            "opened_at": session.get("opened_at") if session else None,
+            "closed_at": session.get("closed_at") if session else None,
+            "has_qr": os.path.exists(qr_path),
+        })
+    return sessions
+
+
+def open_attendance_session(class_name):
+    session_date = date.today()
+    session = {
+        "class_name": class_name,
+        "date": session_date.isoformat(),
+        "status": "open",
+        "opened_at": datetime.now().strftime("%H:%M:%S"),
+        "closed_at": None,
+    }
+    save_session(session)
+    generate_qr_code(class_name, session_date)
+    return session
+
+
+def close_attendance_session(class_name):
+    session_date = date.today()
+    session = load_session(class_name, session_date)
+    if not session:
+        return None
+    session["status"] = "closed"
+    session["closed_at"] = datetime.now().strftime("%H:%M:%S")
+    save_session(session)
+    return session
+
+
+def get_scan_url(class_name):
+    base_url = request.url_root.rstrip('/')
+    return f"{base_url}/scan?class={class_name}"
+
+
+def generate_qr_code(class_name, session_date=None):
+    if session_date is None:
+        session_date = date.today()
+    scan_url = get_scan_url(class_name)
+    img = qrcode.make(scan_url)
+    path = get_qr_path(class_name, session_date)
+    img.save(path)
+    return path, scan_url
+
+
 # ------------------------------------------------------------------
 # ROUTES
 # ------------------------------------------------------------------
@@ -197,6 +303,8 @@ def scan():
     class_name = request.args.get('class', '')
     if class_name not in CLASSES:
         return "Invalid class QR code.", 400
+    if not is_session_open(class_name):
+        return render_template('scan_closed.html', class_name=class_name)
     return render_template('scan.html', class_name=class_name, departments=DEPARTMENTS)
 
 
@@ -220,6 +328,12 @@ def submit():
 
     if class_name not in CLASSES:
         return jsonify({"status": "error", "message": "Invalid class."}), 400
+
+    if not is_session_open(class_name):
+        return jsonify({
+            "status": "error",
+            "message": f"Attendance for {class_name} is closed. Please contact your faculty."
+        }), 403
 
     if lat is None or lng is None:
         return jsonify({"status": "error", "message": "Location not received. Enable GPS and try again."}), 400
@@ -278,12 +392,16 @@ def faculty_dashboard():
         return "Invalid date. Use YYYY-MM-DD.", 400
 
     summary = get_faculty_summary(session_date)
+    qr_sessions = get_qr_sessions(session_date)
     total_count = sum(item["count"] for item in summary)
     return render_template(
         'faculty.html',
         summary=summary,
+        qr_sessions=qr_sessions,
+        classes=CLASSES,
         session_date=session_date.isoformat(),
         total_count=total_count,
+        is_today=session_date == date.today(),
     )
 
 
@@ -308,15 +426,85 @@ def faculty_download(class_name):
     )
 
 
+@app.route('/faculty/session/<class_name>/open', methods=['POST'])
+def faculty_session_open(class_name):
+    """One-click: open today's attendance and generate QR code."""
+    if class_name not in CLASSES:
+        abort(404)
+    open_attendance_session(class_name)
+    return redirect(url_for('faculty_dashboard'))
+
+
+@app.route('/faculty/session/<class_name>/close', methods=['POST'])
+def faculty_session_close(class_name):
+    """Close attendance so students can no longer submit."""
+    if class_name not in CLASSES:
+        abort(404)
+    close_attendance_session(class_name)
+    return redirect(url_for('faculty_dashboard'))
+
+
+@app.route('/faculty/qr/<class_name>')
+def faculty_qr(class_name):
+    """Show today's QR code image when attendance is open."""
+    if class_name not in CLASSES:
+        abort(404)
+    if not is_session_open(class_name):
+        abort(404)
+    path = get_qr_path(class_name, date.today())
+    if not os.path.exists(path):
+        generate_qr_code(class_name, date.today())
+        path = get_qr_path(class_name, date.today())
+    return send_file(path, mimetype='image/png')
+
+
+@app.route('/faculty/qr/<class_name>/download')
+def faculty_qr_download(class_name):
+    """Download today's QR code PNG for a class."""
+    if class_name not in CLASSES:
+        abort(404)
+    if not is_session_open(class_name):
+        abort(404)
+    path = get_qr_path(class_name, date.today())
+    if not os.path.exists(path):
+        generate_qr_code(class_name, date.today())
+        path = get_qr_path(class_name, date.today())
+    return send_file(
+        path,
+        as_attachment=True,
+        download_name=f"{class_name}_{date.today().isoformat()}_qr.png",
+        mimetype='image/png',
+    )
+
+
+@app.route('/faculty/qr/<class_name>/display')
+def faculty_qr_display(class_name):
+    """Full-screen QR page for classroom projector."""
+    if class_name not in CLASSES:
+        abort(404)
+    session = load_session(class_name, date.today())
+    is_open = is_session_open(class_name)
+    scan_url = get_scan_url(class_name) if is_open else None
+    return render_template(
+        'qr_display.html',
+        class_name=class_name,
+        scan_url=scan_url,
+        is_open=is_open,
+        is_today=True,
+        session=session,
+        cache_bust=int(datetime.now().timestamp()),
+    )
+
+
 @app.route('/')
 def index():
     return (
         "QR Attendance Server is running.<br>"
-        "Faculty dashboard: <a href='/faculty'>/faculty</a><br>"
-        "Generate QR codes with qr_generator.py"
+        "Faculty dashboard: <a href='/faculty'>/faculty</a>"
     )
 
 
 if __name__ == '__main__':
-    # host='0.0.0.0' so it's reachable by phones on the same college WiFi
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    debug = os.environ.get('FLASK_DEBUG', '1') == '1'
+    port = int(os.environ.get('PORT', 5000))
+    app.run(host='0.0.0.0', port=port, debug=debug)
